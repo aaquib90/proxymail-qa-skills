@@ -1,7 +1,7 @@
 ---
 name: email-delivery-troubleshooting
 description: Finds out why an app's sign-up, verification, login-code, magic-link, password-reset or invite emails aren't arriving, and fixes the cause. Covers email providers in sandbox or test mode (Amazon SES, Resend, Mailgun, Postmark, Supabase's built-in email), suppression lists, rate limits, verification links that point at localhost, and checking a test inbox with Proxy Mail QA. Use when someone says a verification email never came, the code isn't arriving, the reset email doesn't send, or the link in the email is broken.
-version: 1.0.3
+version: 1.0.4
 ---
 
 # Why an app's emails aren't arriving
@@ -15,7 +15,7 @@ Usually the email never left the app: the email provider didn't send it, or the 
    - Packages and calls: `@aws-sdk/client-ses` or `SESClient`, `resend`, `mailgun.js`, `postmark`, `@sendgrid/mail`, `nodemailer` with an SMTP host, Supabase Auth (`signUp`, `signInWithOtp`, `resetPasswordForEmail`), Firebase Auth (`sendEmailVerification`, `sendSignInLinkToEmail`, `sendPasswordResetEmail`), Clerk, Auth0.
    - Setting names, not their values: an SMTP host, a Resend, Mailgun, Postmark or Amazon SES setting, and the sender address (a `from` such as `onboarding@resend.dev` is a clue).
 3. Look for the message in the app's logs (an error from the provider, a failed background job, a queue that isn't running) and in the provider's dashboard or activity log (sent, bounced, suppressed, or not there at all).
-4. If the address is a Proxy Mail QA test address, check what reached it (see "Check a test inbox" below). When nothing has ever reached the address, the email stopped before the inbox: at the app or its provider.
+4. If the address is a Proxy Mail QA test address, check what reached it (see "Check a test inbox" below). When nothing has ever reached the address and nothing was refused or blocked (blocked mail can take up to about 20 minutes to show), the email stopped before the inbox: at the app or its provider.
 
 ## 2. Check the usual causes, most likely first
 
@@ -39,7 +39,9 @@ Firebase Authentication, Clerk and SendGrid send to any address. So do Auth0's a
 
 **The app is rate limited.** Auth services cap emails: 2 an hour with Supabase's built-in email, 30 an hour by default with your own SMTP in Supabase, and 50 a day per AWS account with Amazon Cognito's built-in sender. A test suite that signs up often hits the cap first.
 
-**The inbox refused it.** Proxy Mail QA refuses messages over 5 MB (they won't arrive), more than 60 emails an hour to one address, and mail over the space's daily limit (for those two the sender retries later, so it may still arrive). Mail to an expired or deleted address is refused too: create a new one.
+**The inbox refused it.** Proxy Mail QA refuses messages over 5 MB (they won't arrive), more than 60 emails an hour to one address, and mail over the space's daily limit (for those two the sender retries later, so it may still arrive). It also refuses mail from a few big consumer services it doesn't work with, such as Instagram or TikTok, unless the project has an exception: that mail won't arrive. Mail to an expired or deleted address is refused too: create a new one.
+
+**The inbox's mail servers turned it away.** Proxy Mail QA's mail servers are Cloudflare's. They turn some mail away before Proxy Mail QA sees it: most often because it fails SPF, DKIM or DMARC for the sending domain, and sometimes because it's dropped or can't be delivered. Each one can take up to about 20 minutes to show on the address as blocked, with the sender's domain and its SPF, DKIM and DMARC results. Fixing the sending domain's records is usually the cure, and it matters beyond testing: real inboxes turn the same mail away.
 
 ## 3. When the email arrives but the link doesn't work
 
@@ -57,9 +59,9 @@ Firebase Authentication, Clerk and SendGrid send to any address. So do Auth0's a
 
 ## Check a test inbox with Proxy Mail QA
 
-A Proxy Mail QA test address shows exactly what reached it and what was refused, which tells you whether the problem is on the sending side. Addresses are free to create at https://app.proxymail.qa.
+A Proxy Mail QA test address shows exactly what reached it, what was refused and what Cloudflare's mail servers turned away, which tells you whether the problem is on the sending side. Addresses are free to create at https://app.proxymail.qa.
 
-- With the Proxy Mail QA MCP server connected: `check_delivery` with `{"address": "k7f2x9ab12cd@mailclub.dev"}` (use the real test address). A `wait_for_code` or `wait_for_link` that finds nothing also answers `found: false` with a `message`, a `refused` list and a `help` link.
+- With the Proxy Mail QA MCP server connected: `check_delivery` with `{"address": "k7f2x9ab12cd@mailclub.dev"}` (use the real test address). A `wait_for_code` or `wait_for_link` that finds nothing also answers `found: false` with a `message`, `why` (which case it is, such as `nothing_arrived` or `turned_away`), a `refused` list, `blocked` when there is any, `shared_sender` with `nothing_arrived`, and a `help` link.
 - With an API key in the `PROXYMAIL_QA_API_KEY` environment variable:
 
   ```bash
@@ -67,7 +69,7 @@ A Proxy Mail QA test address shows exactly what reached it and what was refused,
     -H "Authorization: Bearer $PROXYMAIL_QA_API_KEY"
   ```
 
-  Use the real test address in place of the example one (write a `+` in a tag as `%2B`). It returns the emails received so far, every refusal still on record, and a `hint` with the likeliest cause.
+  Use the real test address in place of the example one (write a `+` in a tag as `%2B`). It returns how many emails have arrived and when the last one did, every refusal still on record, what Cloudflare's mail servers turned away (`blocked`, the newest 10, and `blocked_count`, how many in all), `shared_sender` when a platform's built-in sender sent the last email, and a `hint` with the likeliest cause.
 
 If mail stopped reaching every Proxy Mail QA address at once, including ones that worked before, check https://proxymailqa.statuspage.io before changing anything.
 

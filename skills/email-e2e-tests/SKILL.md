@@ -1,7 +1,7 @@
 ---
 name: email-e2e-tests
 description: Writes automated end-to-end tests for sign-up, email verification, login codes (OTP), magic links, password resets and invites, using disposable Proxy Mail QA inboxes from Playwright, Cypress, Puppeteer, Jest, Vitest or pytest, and runs them in CI such as GitHub Actions. Also checks that an email was sent exactly once or not at all, its links, text, language and phone layout, and reports which test each email came from. Use when someone asks to test or automate an email flow, read a verification code or link in a test, or assert on the emails an app sends.
-version: 1.2.3
+version: 1.2.4
 ---
 
 # End-to-end tests for email flows
@@ -238,9 +238,17 @@ The report compares the run with the last runs of the same name: emails much slo
 
 ## When nothing arrives
 
-A wait that finds nothing throws `ProxyMailQAError` with status 404. Its `hint` says why as far as Proxy Mail QA can tell, and `refused` lists mail it turned away (over 5 MB, or over a limit). `qa.checkDelivery(address)` checks an address without waiting.
+A wait that finds nothing throws `ProxyMailQAError` with status 404. Its `hint` says why as far as Proxy Mail QA can tell, `why` says which case it is (below), and `refused` lists mail it turned away (over 5 MB, over a limit, or from a site it doesn't work with). From npm 0.17.0, `blocked` lists mail Cloudflare's mail servers turned away before it reached Proxy Mail QA, when there is any; in the Python helper, `refused` and `blocked` are new in 1.4.0. In npm, `qa.checkDelivery(address)` checks an address without waiting.
 
-The usual cause is the app's email provider in sandbox or test mode, so the email never left. A longer timeout or a retry won't help: fix the sending side, or tell the person what the hint says. If every run fails at once, or the API answers with 5xx errors, check https://proxymailqa.statuspage.io.
+For a sign-up, sign-in or reset email, a longer timeout won't help (a coupon can take minutes, and a later email in a series longer: see "Offers, newsletters and receipts" above). Act on `why`, and tell the person what the hint says:
+
+- `nothing_arrived`: nothing reached Proxy Mail QA since `since`. Usually the email never left: the app didn't send it, its email provider is in sandbox or test mode, or the app is over a sending cap. If earlier mail from the app reached the address, its provider can send there, so check the app sent this email. When a platform's built-in sender sent the last email, `sharedSender` (in Python, `shared_sender`) names it with its cap. Fix the sending side. Mail that Cloudflare's mail servers turned away can take up to about 20 minutes to show in `blocked`: if the app's logs show the email as sent, check again after that with `qa.checkDelivery(address)`; in Python, wait again with the same `since`, and the error's `blocked` then lists it.
+- `no_match`: email arrived, so the app is sending, but none with a matching code or link. Check the app sent the email the test expects.
+- `turned_away`: `refused` and `blocked` say why.
+- `already_used`: with `unused`, only a code or link already used matched. Have the app send a new one.
+- `arrived_before_since`: an unused code or link arrived shortly before `since`, so `since` was probably taken after the form was sent, or the test machine's clock is ahead. Record `since` just before submitting (step 3 above), or wait again with `since` no later than the time the hint gives.
+
+If every run fails at once, or the API answers with 5xx errors, check https://proxymailqa.statuspage.io.
 
 ## Check it worked
 
