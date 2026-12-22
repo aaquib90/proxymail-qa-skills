@@ -16,7 +16,9 @@ One script works for native iOS and Android, React Native and Flutter apps, beca
 //     Add APP_LINK: true for the link that opens the app (myapp://…) when
 //     the email also has a web one, UNUSED: true to skip a used code, and
 //     TYPE: coupon for a coupon or promo code (any for either), or for a
-//     link, TYPE: unsubscribe for the email's unsubscribe link.
+//     link, TYPE: unsubscribe for the email's unsubscribe link. Waits up to
+//     40 seconds for a sign-up, sign-in or reset email, and up to 10 minutes
+//     for a coupon or, with LATER: true, a later email in a series.
 //   - runScript: { file: proxymail.js, env: { ACTION: count } }
 //       output.count, the emails received since output.since
 //   - runScript: { file: proxymail.js, env: { ACTION: check, EXPECT_HOST: links.example.com } }
@@ -145,18 +147,24 @@ if (ACTION === 'create') {
   const returned = call('POST', at + 'return', body);
   if (!returned.ok) fail(returned);
 } else {
-  // Each request waits up to 10 seconds; four tries cover the email taking up to 40.
+  // A sign-up, sign-in or reset email gets four tries of 10 seconds, 40 in all.
+  // A coupon, or a later email marked LATER: true, often takes minutes, so it
+  // gets twenty tries of 30 seconds: up to 10 minutes. Every try uses the same
+  // since, so an email that came between tries still counts.
   const kind = ACTION === 'link' ? 'link' : 'code';
   const app = kind === 'link' && typeof APP_LINK !== 'undefined' && String(APP_LINK) === 'true' ? '&app=true' : '';
   const unused = typeof UNUSED !== 'undefined' && String(UNUSED) === 'true' ? '&unused=true' : '';
   const type = typeof TYPE !== 'undefined' && TYPE ? '&type=' + encodeURIComponent(TYPE) : '';
+  const later = (typeof TYPE !== 'undefined' && String(TYPE) === 'coupon') || (typeof LATER !== 'undefined' && String(LATER) === 'true');
+  const tries = later ? 20 : 4;
+  const seconds = later ? 30 : 10;
   let found = null;
-  for (let i = 0; i < 4 && !found; i++) {
+  for (let i = 0; i < tries && !found; i++) {
     // Only the last try's "nothing arrived" counts in a run's report.
     const retry = JSON.parse(JSON.stringify(headers));
-    if (i < 3) retry['Proxy-Mail-QA-Run-Retry'] = 'true';
-    found = call('GET', at + kind + since + '&timeout=10' + app + unused + type, null, retry);
-    if (!found.ok && i < 3) found = null;
+    if (i < tries - 1) retry['Proxy-Mail-QA-Run-Retry'] = 'true';
+    found = call('GET', at + kind + since + '&timeout=' + seconds + app + unused + type, null, retry);
+    if (!found.ok && i < tries - 1) found = null;
   }
   if (!found.ok) throw new Error('Proxy Mail QA: no ' + kind + ' arrived. ' + (found.body.hint || ''));
   output[kind] = found.body.value;
@@ -194,6 +202,8 @@ maestro test -e PROXYMAIL_QA_API_KEY=$PROXYMAIL_QA_API_KEY signup.yaml
 For a link instead of a code, use `ACTION: link`, then `- openLink: ${output.link}`, which opens it in the app. Add `APP_LINK: true` to the script's `env` for the app's own link when the email also has a web one.
 
 `output.since` is set when the address is created, so the wait only finds mail from this run.
+
+`ACTION: code` and `ACTION: link` give a sign-up, sign-in or reset email up to 40 seconds, then fail the flow with a hint saying why, such as an email provider in sandbox mode. Offers often take minutes, so `TYPE: coupon` keeps waiting for up to 10 minutes; for a later email in a series, add `LATER: true` to the script's `env` to wait as long. Maestro Cloud may stop a flow that runs for more than 20 minutes.
 
 On `ACTION: create`, `ENVIRONMENT: staging` records which environment the account is for, and `AGE: under18` or `COUNTRY: GB` give its persona a date of birth or a country. For forms that ask, the script sets the persona's `output.firstName`, `output.lastName`, `output.username`, `output.dateOfBirth` (year-month-day, such as `2009-06-24`) and `output.country`.
 
